@@ -50,4 +50,21 @@ final class InProcessStreamTransportTest extends TestCase
             (new InProcessStreamTransport(self::signal()))->subscription('notif:user:alice'),
         );
     }
+
+    public function test_no_hub_subscription_is_offered_for_a_set_either_but_the_set_is_checked(): void
+    {
+        $transport = new InProcessStreamTransport(self::signal());
+
+        $this->assertNull($transport->subscriptionFor(['notif:user:alice', 'weighin:abc']));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $transport->subscriptionFor(['*']);
+    }
+
+    /** Refused here as the hub transport refuses it, so the mistake shows in development first. */
+    public function test_a_payload_that_claims_the_channel_is_refused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        (new InProcessStreamTransport(self::signal()))->publish('notif:user:alice', ['channel' => 'x']);
+    }
 }

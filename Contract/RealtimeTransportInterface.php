@@ -36,14 +36,20 @@ namespace Vortos\Sse\Contract;
 interface RealtimeTransportInterface
 {
     /**
-     * Announce that a channel changed. Best-effort and non-throwing.
+     * Announce that a channel changed. Best-effort and non-throwing on delivery.
      *
      * The payload is a nudge, not the data: it exists so a client can tell *what kind* of change
      * happened without a round trip, and clients must still refetch to get authoritative state. Keep
      * it small and free of anything the recipient is not already entitled to read — with a hub
      * transport this crosses a process boundary and is retained in memory there.
      *
+     * The frame a client receives is the payload plus `channel` (the channel it was published on), so a
+     * client subscribed to several channels on one connection can tell them apart. `channel` is
+     * therefore reserved: a payload that sets it is a programming error and is refused.
+     *
      * @param array<string, mixed> $payload
+     *
+     * @throws \InvalidArgumentException when the payload sets the reserved `channel` key
      */
     public function publish(string $channel, array $payload): void;
 
@@ -59,6 +65,25 @@ interface RealtimeTransportInterface
      *                           minted; never silently returns an over-scoped or unsigned token
      */
     public function subscription(string $channel): ?HubSubscription;
+
+    /**
+     * How a client should subscribe to several channels on one connection, or null when this transport
+     * has no external hub (the caller serves one stream for all of them itself; see SseStream::watchAll).
+     *
+     * One credential names every channel. A browser holds one subscriber credential at a time (the hub
+     * reads it from one cookie), so a page that needs two channels and asks for them one by one ends up
+     * with only the last: each credential replaces the one before it. Asking for the set at once is the
+     * only way one page can listen to more than one thing.
+     *
+     * The caller decides which channels the user may read; this only mints for the set it is given.
+     *
+     * @param list<string> $channels at least one; duplicates are ignored
+     *
+     * @throws \InvalidArgumentException for an empty set, an empty or wildcard channel, or more channels
+     *                                   than one credential carries
+     * @throws \RuntimeException         as for subscription()
+     */
+    public function subscriptionFor(array $channels): ?HubSubscription;
 
     /**
      * A Set-Cookie that deletes the subscriber credential from this browser, for sign-out; null when

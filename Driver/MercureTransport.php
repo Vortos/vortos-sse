@@ -7,6 +7,8 @@ namespace Vortos\Sse\Driver;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Cookie;
 use Vortos\Sse\Contract\HubSubscription;
+use Vortos\Sse\Contract\RealtimeChannelSet;
+use Vortos\Sse\Contract\RealtimeFrame;
 use Vortos\Sse\Contract\RealtimeTransportInterface;
 use Vortos\Sse\Hub\HubPublisherInterface;
 use Vortos\Sse\Hub\MercureTokenMinter;
@@ -83,8 +85,12 @@ final class MercureTransport implements RealtimeTransportInterface
 
     public function publish(string $channel, array $payload): void
     {
+        // Outside the try: a payload that sets the reserved key is a bug in the caller, not a hub
+        // that is down, and must not be swallowed as one.
+        $frame = RealtimeFrame::of($channel, $payload);
+
         try {
-            $this->publisher->publish($channel, $payload, $this->minter->forPublisher());
+            $this->publisher->publish($channel, $frame, $this->minter->forPublisher());
         } catch (\Throwable $e) {
             $this->reportDegraded($e);
         }
@@ -97,24 +103,32 @@ final class MercureTransport implements RealtimeTransportInterface
      */
     public function subscription(string $channel): HubSubscription
     {
+        return $this->subscriptionFor([$channel]);
+    }
+
+    public function subscriptionFor(array $channels): HubSubscription
+    {
+        $channels = RealtimeChannelSet::of($channels);
+
         // Deliberately not wrapped in a try/catch: a scoping or signing failure must surface, not
         // degrade. Falling back to the in-process stream on a *credential* error would mask a
         // misconfiguration that the operator needs to see, and silently move production load back onto
         // the worker pool this whole transport exists to protect.
-        $token = $this->minter->forSubscriber([$channel], $this->subscriberTtlSeconds);
+        $token = $this->minter->forSubscriber($channels, $this->subscriberTtlSeconds);
 
         $cookie = $this->credentialCookie()
             ->withValue($token)
             ->withExpires(time() + $this->subscriberTtlSeconds);
 
+        $query = implode('&', array_map(static fn (string $c): string => 'topic=' . rawurlencode($c), $channels));
+
         return new HubSubscription(
-            url: $this->publicHubUrl . '?topic=' . rawurlencode($channel),
+            url: $this->publicHubUrl . '?' . $query,
             credential: $cookie,
             expiresInSeconds: $this->subscriberTtlSeconds,
         );
     }
 
-    /** An expired credential cookie with the same name, path and flags: the browser deletes its copy. */
     public function credentialClearance(): Cookie
     {
         return $this->credentialCookie()->withValue('')->withExpires(1);

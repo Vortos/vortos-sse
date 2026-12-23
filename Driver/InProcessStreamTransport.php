@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Vortos\Sse\Driver;
 
 use Vortos\Sse\Contract\HubSubscription;
+use Vortos\Sse\Contract\RealtimeChannelSet;
+use Vortos\Sse\Contract\RealtimeFrame;
 use Vortos\Sse\Contract\RealtimeSignalInterface;
 use Vortos\Sse\Contract\RealtimeTransportInterface;
 
@@ -41,11 +43,23 @@ final class InProcessStreamTransport implements RealtimeTransportInterface
      */
     public function publish(string $channel, array $payload): void
     {
+        // The payload itself goes nowhere: the stream re-reads state through its own provider. It is
+        // still checked, so a payload that would be refused by the hub transport is refused here too
+        // and the mistake shows in development rather than first in production.
+        RealtimeFrame::of($channel, $payload);
+
         $this->signal->signal($channel);
     }
 
     public function subscription(string $channel): ?HubSubscription
     {
+        return null;
+    }
+
+    public function subscriptionFor(array $channels): ?HubSubscription
+    {
+        RealtimeChannelSet::of($channels);
+
         return null;
     }
 

@@ -62,7 +62,72 @@ final class MercureTransportTest extends TestCase
 
         $this->assertCount(1, $publisher->published);
         $this->assertSame('notif:user:alice', $publisher->published[0]['topic']);
-        $this->assertSame(['unreadCount' => 3], $publisher->published[0]['data']);
+        $this->assertSame(['channel' => 'notif:user:alice', 'unreadCount' => 3], $publisher->published[0]['data']);
+    }
+
+    /** A page listening to several channels on one connection tells frames apart by this. */
+    public function test_every_frame_names_its_channel_and_a_payload_may_not_claim_it(): void
+    {
+        $publisher = self::recordingPublisher();
+        $transport = self::transport($publisher);
+
+        $this->expectException(\InvalidArgumentException::class);
+
+        try {
+            $transport->publish('notif:user:alice', ['channel' => 'notif:user:bob']);
+        } finally {
+            $this->assertSame([], $publisher->published, 'a refused payload is never sent');
+        }
+    }
+
+    /**
+     * The defect this exists for: the hub reads one cookie, so a page that asked for two channels one
+     * at a time held a credential for only the last. One credential now names them all.
+     */
+    public function test_one_credential_names_every_channel_and_the_url_asks_for_each(): void
+    {
+        $subscription = self::transport(self::recordingPublisher())->subscriptionFor(['notif:user:alice', 'weighin:abc', 'notif:user:alice']);
+
+        $this->assertSame(self::PUBLIC_HUB . '?topic=notif%3Auser%3Aalice&topic=weighin%3Aabc', $subscription->url);
+
+        $claims = self::claims($subscription->credential->getValue() ?? '');
+        $this->assertSame(['notif:user:alice', 'weighin:abc'], $claims['mercure']['subscribe']);
+    }
+
+    public function test_a_subscription_for_too_many_channels_is_refused(): void
+    {
+        $channels = array_map(static fn (int $i): string => 'c:' . $i, range(1, \Vortos\Sse\Contract\RealtimeChannelSet::MAX_CHANNELS + 1));
+
+        $this->expectException(\InvalidArgumentException::class);
+        self::transport(self::recordingPublisher())->subscriptionFor($channels);
+    }
+
+    public function test_a_subscription_for_no_channel_or_a_wildcard_is_refused(): void
+    {
+        foreach ([[], ['*'], ['notif:*'], [''], [' padded ']] as $channels) {
+            try {
+                self::transport(self::recordingPublisher())->subscriptionFor($channels);
+                $this->fail('accepted ' . json_encode($channels));
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function test_one_channel_is_the_same_subscription_as_a_set_of_one(): void
+    {
+        $transport = self::transport(self::recordingPublisher());
+
+        $this->assertSame($transport->subscriptionFor(['notif:user:alice'])->url, $transport->subscription('notif:user:alice')->url);
+    }
+
+    /** @return array<string, mixed> */
+    private static function claims(string $jwt): array
+    {
+        $parts = explode('.', $jwt);
+        self::assertCount(3, $parts);
+
+        return json_decode(base64_decode(strtr($parts[1], '-_', '+/')), true, 8, JSON_THROW_ON_ERROR);
     }
 
     /**

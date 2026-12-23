@@ -8,7 +8,7 @@ use Symfony\Component\HttpFoundation\Cookie;
 
 /**
  * Everything a browser needs to open a live subscription against an external hub: where to connect,
- * and the credential that authorises it for exactly one topic.
+ * and the credential that authorises it for exactly the topics it names.
  *
  * ## Why the credential is a cookie and not part of the URL
  *
@@ -25,14 +25,14 @@ use Symfony\Component\HttpFoundation\Cookie;
  * deliberately rather than discovered from a silently dead notification bell.
  *
  * The cookie is scoped to the hub path, not to `/`, so it is not attached to ordinary API calls. It
- * grants exactly one capability — subscribe to one topic — and there is no reason for it to be
+ * grants exactly one capability — subscribe to the topics it names — and there is no reason for it to be
  * visible on any other request.
  */
 final readonly class HubSubscription
 {
     /**
      * @param string $url             absolute URL the client opens with `EventSource`, already carrying
-     *                                the topic it is authorised for
+     *                                every topic it is authorised for
      * @param Cookie $credential      the scoped, HttpOnly subscriber credential; the caller must attach
      *                                this to the response, or the subscription is rejected by the hub
      * @param int    $expiresInSeconds lifetime of the credential, so a client can re-mint before it
